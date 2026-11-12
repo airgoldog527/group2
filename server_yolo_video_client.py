@@ -4,6 +4,13 @@ import cv2
 import numpy as np
 import torch
 
+# [新增 GPU 功能] NVIDIA GPU 監測套件
+try:
+    import pynvml
+    GPU_MONITOR_AVAILABLE = True
+except ImportError:
+    GPU_MONITOR_AVAILABLE = False
+
 from ultralytics import YOLO
 
 from config import (
@@ -21,6 +28,97 @@ from protocol import (
 
 from transport import TCPTransport
 from client_text import YOLOTextSender
+
+
+# ============================================================
+# [新增 GPU 功能] GPU 監測初始化
+# ============================================================
+
+gpu_handle = None
+gpu_name = "N/A"
+
+
+def initialize_gpu_monitor():
+
+    global gpu_handle, gpu_name
+
+    if not GPU_MONITOR_AVAILABLE:
+        print("[GPU] 未安裝 NVIDIA GPU 監測套件")
+        return
+
+    try:
+        pynvml.nvmlInit()
+
+        gpu_count = pynvml.nvmlDeviceGetCount()
+
+        if gpu_count > 0:
+
+            gpu_handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+
+            gpu_name = pynvml.nvmlDeviceGetName(gpu_handle)
+
+            if isinstance(gpu_name, bytes):
+                gpu_name = gpu_name.decode("utf-8")
+
+            print(f"[GPU] 型號：{gpu_name}")
+
+        else:
+            print("[GPU] 找不到 NVIDIA GPU")
+
+    except Exception as e:
+        gpu_handle = None
+        print(f"[GPU] 初始化失敗：{e}")
+
+
+def get_gpu_information():
+
+    if gpu_handle is None:
+        return {
+            "usage": "N/A",
+            "memory": "N/A",
+            "temperature": "N/A",
+        }
+
+    try:
+
+        # GPU 使用率
+        utilization = pynvml.nvmlDeviceGetUtilizationRates(
+            gpu_handle
+        )
+
+        gpu_usage = utilization.gpu
+
+        # GPU 記憶體
+        memory = pynvml.nvmlDeviceGetMemoryInfo(
+            gpu_handle
+        )
+
+        memory_used = memory.used / (1024 ** 3)
+        memory_total = memory.total / (1024 ** 3)
+
+        # GPU 溫度
+        try:
+            temperature = pynvml.nvmlDeviceGetTemperature(
+                gpu_handle,
+                pynvml.NVML_TEMPERATURE_GPU
+            )
+            temperature_text = f"{temperature} C"
+
+        except Exception:
+            temperature_text = "N/A"
+
+        return {
+            "usage": f"{gpu_usage}%",
+            "memory": f"{memory_used:.2f}/{memory_total:.2f} GB",
+            "temperature": temperature_text,
+        }
+
+    except Exception:
+        return {
+            "usage": "N/A",
+            "memory": "N/A",
+            "temperature": "N/A",
+        }
 
 
 # ============================================================
@@ -143,6 +241,12 @@ def main():
             print("[YOLO] 使用 CPU")
 
         print("[YOLO] 模型載入完成")
+
+        # ----------------------------------------------------
+        # [新增 GPU 功能] 初始化 GPU 監測
+        # ----------------------------------------------------
+
+        initialize_gpu_monitor()
 
         # ----------------------------------------------------
         # 2. 建立文字傳送連線
@@ -462,6 +566,56 @@ def main():
                     2,
                 )
 
+                # --------------------------------------------
+                # [新增 GPU 功能] 取得 GPU 即時資訊
+                # --------------------------------------------
+
+                gpu_info = get_gpu_information()
+
+                # 顯示 GPU 型號
+                cv2.putText(
+                    overlay,
+                    f"GPU: {gpu_name}",
+                    (10, 90),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 255, 255),
+                    2,
+                )
+
+                # 顯示 GPU 使用率
+                cv2.putText(
+                    overlay,
+                    f"GPU Usage: {gpu_info['usage']}",
+                    (10, 120),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 255, 255),
+                    2,
+                )
+
+                # 顯示 GPU 記憶體使用量
+                cv2.putText(
+                    overlay,
+                    f"GPU Memory: {gpu_info['memory']}",
+                    (10, 150),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 255, 255),
+                    2,
+                )
+
+                # 顯示 GPU 溫度
+                cv2.putText(
+                    overlay,
+                    f"GPU Temperature: {gpu_info['temperature']}",
+                    (10, 180),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 255, 255),
+                    2,
+                )
+
                 cv2.imshow(
                     "YOLO Server Display",
                     overlay,
@@ -526,6 +680,13 @@ def main():
                 pass
 
         cv2.destroyAllWindows()
+
+        # [新增 GPU 功能] 關閉 NVIDIA GPU 監測
+        if GPU_MONITOR_AVAILABLE:
+            try:
+                pynvml.nvmlShutdown()
+            except Exception:
+                pass
 
         print("[系統] 所有連線已關閉")
 
